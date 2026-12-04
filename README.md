@@ -4,17 +4,27 @@
 [![api](https://github.com/Gerlitek/zombiet-peli/actions/workflows/api.yml/badge.svg)](https://github.com/Gerlitek/zombiet-peli/actions/workflows/api.yml)
 [![infra](https://github.com/Gerlitek/zombiet-peli/actions/workflows/infra.yml/badge.svg)](https://github.com/Gerlitek/zombiet-peli/actions/workflows/infra.yml)
 
-> **Suomeksi:** Selainpeli, jonka idea, tarina ja hahmot ovat lapsen suunnittelemia. Taustalla on tuotannossa toimiva Azure-ympäristö: Bicep, CI/CD, datakerrokset ja kustannussuojat. [Pelaa](https://zombit.gerlitek.fi) tai [lue pelistä](https://zombit.gerlitek.fi/tietoa/).
+> **Suomeksi:** Selainpeli, jonka idea, tarina ja hahmot ovat lapsen suunnittelemia. Taustalla on serverless-Azure, jonka koko infrastruktuuri on koodina: Bicep, Azure Policy, GitHub Actions ja OIDC. API pysäyttää itsensä, kun vuorokausikatto ylittyy. [Pelaa](https://zombit.gerlitek.fi) tai [lue pelistä](https://zombit.gerlitek.fi/tietoa/).
 
-*Ylläri-Zombit* ("Surprise Zombies") is a browser game (TypeScript, Phaser 4) running in production on Azure, with infrastructure as code, CI/CD, layered data and cost guardrails. The idea, story and characters were designed by a child. Play it at [zombit.gerlitek.fi](https://zombit.gerlitek.fi) (desktop). The game and its website are in Finnish, made for a Finnish audience.
+A browser game on a serverless Azure stack, built, governed and deployed entirely as code. Live at **[zombit.gerlitek.fi](https://zombit.gerlitek.fi)** (desktop).
 
-The whole environment is code:
+*Ylläri-Zombit* ("Surprise Zombies") is written in TypeScript and Phaser 4. The idea, story and characters were designed by a child. The game and its website are in Finnish, made for a Finnish audience.
 
-- **Infrastructure:** all Azure resources in Bicep, provisioned with GitHub Actions and the Azure Developer CLI.
-- **CI/CD:** OIDC login without stored keys, every deployment behind a manual approval.
-- **Data layers:** game events land in a raw layer (JSON, deleted after 30 days). A nightly job writes a curated layer (Parquet) and the summary shown on the [stats page](https://zombit.gerlitek.fi/tilastot/).
-- **Cost guardrails:** budget, Azure Policy, cost anomaly alert, daily caps on writes and requests, and a log cap. Over a daily cap the API stops itself (tested in production on 2026-11-27).
-- **Security:** no storage account keys, the API uses a managed identity.
+## What it covers
+
+| Area | Implementation |
+|---|---|
+| Infrastructure as code | Every Azure resource in Bicep, on two levels: subscription guardrails and bootstrap deployed by the owner, the application deployed by CI into one resource group. Azure Developer CLI for local provisioning |
+| CI/CD | GitHub Actions with OIDC federation bound to the `production` environment, no stored secrets. `what-if` before every infra deploy, manual approval before every deploy |
+| Identity and access | Managed identities only, no storage account keys, basic publishing auth disabled. CI is Contributor on the resource group only. The API's identity has a custom role that can stop the app and nothing else |
+| Governance | Azure Policy on the subscription: only planned resource types, and only in their cheapest settings (Flex Consumption, one instance, 512 MB, LRS, capped logs). Neither CI nor a mistake can create anything else |
+| Cost control | Budget alerts and a cost anomaly alert. Daily caps on writes and requests: over a cap the API stops itself through the management API, independent of delayed cost data. Tested in production |
+| Serverless API | Azure Functions (Python) on Flex Consumption, Table Storage for scores and counters, validation and request size limits, CORS limited to the game's domain |
+| Data layers | Raw events as JSON in Blob Storage (deleted after 30 days by a lifecycle rule), nightly job to curated Parquet and the summary on the [stats page](https://zombit.gerlitek.fi/tilastot/) |
+| Monitoring | Application Insights and Log Analytics with a daily cap and sampling |
+| Privacy | Only a nickname and a random session id. No IP addresses or third-party analytics |
+| Testing | pytest and ruff for the API, Vitest and type check for the game, all in CI |
+| Front end | TypeScript, Vite, Phaser 4, Chart.js. Static hosting outside Azure, deployed over SSH |
 
 ## Architecture
 
