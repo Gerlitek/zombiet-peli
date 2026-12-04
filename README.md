@@ -4,7 +4,7 @@
 [![api](https://github.com/Gerlitek/zombiet-peli/actions/workflows/api.yml/badge.svg)](https://github.com/Gerlitek/zombiet-peli/actions/workflows/api.yml)
 [![infra](https://github.com/Gerlitek/zombiet-peli/actions/workflows/infra.yml/badge.svg)](https://github.com/Gerlitek/zombiet-peli/actions/workflows/infra.yml)
 
-> **Suomeksi:** Selainpeli, jonka idea, tarina ja hahmot ovat lapsen suunnittelemia. Taustalla on serverless-Azure, jonka koko infrastruktuuri on koodina: Bicep, Azure Policy, GitHub Actions ja OIDC. API pysäyttää itsensä, kun vuorokausikatto ylittyy. [Pelaa](https://zombit.gerlitek.fi) tai [lue pelistä](https://zombit.gerlitek.fi/tietoa/).
+> **Suomeksi:** Selainpeli, jonka idea, tarina ja hahmot ovat lapsen suunnittelemia. Taustalla on serverless-Azure, jonka koko infrastruktuuri on koodina: Bicep, Azure Policy, GitHub Actions ja OIDC. API pysäyttää itsensä, jos vuorokausikatto ylittyy. [Pelaa](https://zombit.gerlitek.fi) tai [lue pelistä](https://zombit.gerlitek.fi/tietoa/).
 
 A browser game on a serverless Azure stack, built, governed and deployed entirely as code. Live at **[zombit.gerlitek.fi](https://zombit.gerlitek.fi)** (desktop).
 
