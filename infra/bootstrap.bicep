@@ -33,7 +33,8 @@ module identities 'modules/identities.bicep' = {
   }
 }
 
-// Values for the three GitHub variables (not secrets) used by azure/login.
+// Values for azure/login. Not credentials, but stored as secrets of the GitHub environment
+// "production", so the public run logs mask them.
 output AZURE_CLIENT_ID string = identities.outputs.githubClientId
 output AZURE_TENANT_ID string = tenant().tenantId
 output AZURE_SUBSCRIPTION_ID string = subscription().subscriptionId
