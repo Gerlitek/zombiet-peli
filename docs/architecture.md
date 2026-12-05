@@ -209,7 +209,7 @@ Three workflows, each triggered only by changes in its own folder.
 - The owner is the only reviewer, so the gate is not a two-person control but a stop before the run gets an Azure token or an SSH key.
 - Actions are pinned to a commit SHA, because a tag can be moved to point at other code. Dependabot (`.github/dependabot.yml`) opens pull requests for new versions every month.
 - The front end is published to a shared web host (Apache) with rsync over SSH.
-- The SSH key is the `production` environment secret `DEPLOY_SSH_KEY`, so only an approved run gets it. The server user name is the variable `DEPLOY_USER`. The key is made for this purpose only, and on the server it is restricted to the game's folder (`command=` restriction in `authorized_keys`, rsync only).
+- The SSH key is the `production` environment secret `DEPLOY_SSH_KEY`, so only an approved run gets it. The server user name is the `production` environment secret `DEPLOY_USER` (2026-12-05; before that a variable, which the public run logs printed). The key is made for this purpose only, and on the server it is restricted to the game's folder (`command=` restriction in `authorized_keys`, rsync only).
 - The pipeline is built first with `az` commands. `azd pipeline config` will be tried later for comparison.
 
 ## 7. Costs and limits

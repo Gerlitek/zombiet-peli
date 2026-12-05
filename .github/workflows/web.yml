@@ -67,7 +67,7 @@ jobs:
           echo 'gerlitek.fi ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBikwALrcmKz8x5xbtpWY/UxZ8/XPem34cluLcb0eBGe' > ~/.ssh/known_hosts
       - name: Sync to the web host
         env:
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         # The key is restricted on the server (rrsync), so "./" is the game's public folder.
         # --delete removes files from older builds, such as old hashed JS files.
         run: |
