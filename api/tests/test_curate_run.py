@@ -1,6 +1,9 @@
-"""curate_events end to end, with in-memory containers in place of Blob Storage."""
+"""POST /api/curate end to end, with in-memory containers in place of Blob Storage."""
 import json
 from types import SimpleNamespace
+
+import azure.functions as func
+from azure.core.exceptions import ResourceNotFoundError
 
 import function_app as fa
 
@@ -19,6 +22,8 @@ class Container:
         return [SimpleNamespace(name=n, metadata=m) for n, (_, m) in self.blobs.items() if n.startswith(name_starts_with)]
 
     def download_blob(self, name):
+        if name not in self.blobs:
+            raise ResourceNotFoundError('missing')
         return SimpleNamespace(readall=lambda: self.blobs[name][0])
 
     def upload_blob(self, name, data, overwrite=False, metadata=None):
@@ -30,13 +35,38 @@ def event(sid, seq):
                        'version': '2.0.0', 'nickname': 'Hurja-Kissa-42', 'character': 'knight', 'received': '2026-11-19T10:00:01+00:00'})
 
 
+def call(monkeypatch, curated, over_cap=False):
+    raw = Container({'events/dt=2026-11-19/a-0.ndjson': ('\n'.join([event(REAL_SID, 0), event(TEST_SID, 0)]).encode(), None)})
+    monkeypatch.setattr(fa, '_over_request_cap', lambda: over_cap)
+    monkeypatch.setattr(fa._blobs, 'get_container_client', lambda name: raw if name == 'raw' else curated)
+    return fa.curate_events.build().get_user_function()(func.HttpRequest('POST', '/api/curate', body=b''))
+
+
 def run(monkeypatch, curated_blobs, launch_day=None):
     monkeypatch.setattr(fa.curate, 'LAUNCH_DAY', launch_day)  # these tests use 2026-11-19, before the real launch day
-    raw = Container({'events/dt=2026-11-19/a-0.ndjson': ('\n'.join([event(REAL_SID, 0), event(TEST_SID, 0)]).encode(), None)})
     curated = Container(curated_blobs)
-    monkeypatch.setattr(fa._blobs, 'get_container_client', lambda name: raw if name == 'raw' else curated)
-    fa.curate_events.build().get_user_function()(None)
+    res = call(monkeypatch, curated)
+    assert res.status_code == 200 and json.loads(res.get_body()) == {'ran': True}
     return curated
+
+
+def test_a_second_call_on_the_same_day_does_nothing(monkeypatch):
+    curated = run(monkeypatch, {})
+    curated.upload_blob = None  # any write would now fail
+    res = call(monkeypatch, curated)
+    assert res.status_code == 200 and json.loads(res.get_body()) == {'ran': False}
+
+
+def test_a_call_during_a_run_does_nothing(monkeypatch):
+    curated = Container()
+    with fa._curating:
+        res = call(monkeypatch, curated)
+    assert json.loads(res.get_body()) == {'ran': False} and not curated.blobs
+
+
+def test_the_request_cap_covers_the_route(monkeypatch):
+    curated = Container()
+    assert call(monkeypatch, curated, over_cap=True).status_code == 429 and not curated.blobs
 
 
 def test_old_file_without_metadata_is_rebuilt_without_test_sessions(monkeypatch):

@@ -1,0 +1,24 @@
+# Nightly statistics run: calls POST /api/curate once a night (docs/architecture.md, chapter 4).
+# The route is public and takes no input, so the run needs no secrets, no Azure login and no checkout.
+# A failed call (for example when the cost brake has stopped the API) fails the run, and GitHub mails the owner.
+# GitHub turns scheduled workflows off after 60 days without repository activity and mails a warning first.
+# The job catches up on missed days as long as their raw data exists (30 days).
+name: curate
+
+on:
+  schedule:
+    - cron: '30 2 * * *' # 02:30 UTC, when hardly anyone plays
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  call:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # A cold start can take up to half a minute. A retry during a run that is still going answers "ran": false.
+      - run: |
+          curl --fail-with-body --silent --show-error --request POST --data '' \
+            --max-time 230 --retry 3 --retry-delay 60 --retry-all-errors \
+            https://func-zombies-6254ydxyfcbzi.azurewebsites.net/api/curate

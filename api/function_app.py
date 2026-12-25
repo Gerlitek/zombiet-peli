@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import os
+import threading
 import time
 import urllib.request
 from datetime import UTC, datetime, timedelta
@@ -198,10 +199,35 @@ def get_stats(req: func.HttpRequest) -> func.HttpResponse:
                              headers={'Cache-Control': 'public, max-age=3600'})
 
 
+_curating = threading.Lock()  # one run at a time. In memory: one instance, so this is enough.
+
+
 # Curated layer (docs/architecture.md, chapter 4). Once a night, when hardly anyone plays: pyarrow needs memory,
-# and the instance (512 MB) is shared with the game's requests.
-@app.timer_trigger(schedule='0 30 2 * * *', arg_name='timer')
-def curate_events(timer: func.TimerRequest) -> None:
+# and the instance (512 MB) is shared with the game's requests. A scheduled GitHub Actions run calls this route
+# (.github/workflows/curate.yml). A timer trigger would do the same, but the platform then reads the storage
+# account every 10 seconds around the clock, which is billed even when nobody plays.
+@app.route(route='curate', methods=['POST'])
+def curate_events(req: func.HttpRequest) -> func.HttpResponse:
+    """Runs the nightly job. Public like the other routes and takes no input, so it needs no key: the job
+    runs at most once per UTC day and one at a time, and a second run would change nothing anyway."""
+    if _over_request_cap():
+        return _reply(429)
+    if not _curating.acquire(blocking=False):
+        return _reply(200, {'ran': False})
+    try:
+        try:
+            last = json.loads(_blobs.get_container_client('curated').download_blob('summary/dashboard.json').readall())
+        except ResourceNotFoundError:
+            last = {}
+        if last.get('generated', '')[:10] == datetime.now(UTC).strftime('%Y-%m-%d'):
+            return _reply(200, {'ran': False})
+        _curate()
+        return _reply(200, {'ran': True})
+    finally:
+        _curating.release()
+
+
+def _curate() -> None:
     import pyarrow as pa  # imported here, not at the top: the HTTP functions never load it
     import pyarrow.parquet as pq
 

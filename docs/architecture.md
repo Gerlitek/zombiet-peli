@@ -18,13 +18,14 @@ Browser
     POST /api/scores ──────────► Table scores
     GET  /api/leaderboard ◄───── Table scores
     GET  /api/stats ◄─────────── Blob  curated/summary/dashboard.json
-    timer, once a day:
+    POST /api/curate, once a night:
         raw/ (JSON) ──► curated/ (Parquet) ──► summary.json
        │
        └─► Application Insights (server telemetry only, daily cap)
 
 GitHub Actions ──(OIDC, no keys)──► Azure      Bicep and API code
 GitHub Actions ──(SSH + rsync)────► web host   front end
+GitHub Actions ──(schedule)───────► POST /api/curate
 Owner ──(az, by hand)─────────────► subscription   budget and bootstrap
 ```
 
@@ -79,7 +80,7 @@ Azure Functions, Python, v2 programming model (decorators, one `function_app.py`
 | `POST /api/scores` | Saves a result | one result per session |
 | `GET /api/leaderboard` | Top 10 | cached 60 s |
 | `GET /api/stats` | Ready-made JSON for the dashboard | cached 1 h |
-| timer `curate` | raw -> curated -> summary | once a day |
+| `POST /api/curate` | raw -> curated -> summary. Called by a scheduled GitHub Actions run | does the work at most once per UTC day, one run at a time |
 
 Not built: routes for ready-made messages (`/api/messages`). The game shows its messages from a local list (`web/src/data/messages.ts`). The empty table `messages` is reserved for them.
 
@@ -128,20 +129,22 @@ curated/summary/dashboard.json                                  ready-made aggre
 ```
 
 - **raw**: one blob per batch, one line per event. The API adds a server timestamp. Nothing is edited, so the layer can always be processed again.
-- **curated**: the timer function `curate_events` (`api/function_app.py`, every night at 02:30 UTC) processes each past day that lacks a curated file. After a stop it catches up on the missed days, and a rerun changes nothing. The logic is in `api/curate.py` with its tests:
+- **curated**: the function `curate_events` (`api/function_app.py`, route `POST /api/curate`) processes each past day that lacks a curated file. The scheduled workflow `curate.yml` calls it every night at 02:30 UTC. After a stop it catches up on the missed days, and a rerun changes nothing. The logic is in `api/curate.py` with its tests:
   - Every line is validated again (`rules.event`), duplicates are removed by the key `session_id + seq`, types are enforced, and the result is written as one wide Parquet table per day (`pyarrow`, columns that do not belong to an event type are empty).
   - The nickname is left out, because curated data is kept permanently.
   - Test sessions (ids of the form `xxxxxxxx-0000-4000-8000-…`) are left out, so the dashboard shows only real games.
   - Plausibility rules (`plausible`) reject a whole session if 1) it does not start with `game_started`, 2) sequence numbers jump or time runs backwards, or 3) kills come faster than zombies appear (the limit is about twice the spawn rate). The rules stop a careless forgery, not a careful one: the game runs in the browser, so full prevention does not exist.
   - Cleanup: `SKIP_DAYS` and `LAUNCH_DAY` clear a day from the statistics when the version is raised. Raw data stays as it is.
   - The rule version (`RULES_VERSION`) is stored in the Parquet file metadata. When a rule changes, the version is raised, and the nightly job redoes the days whose raw data still exists.
-- **Memory**: the nightly run reads one day at a time. The summary is built from running totals (`curate.tally`): each day's Parquet file is read, added to the totals and dropped, and medians come from histograms (value -> count). Raw blobs are read one at a time too. Memory therefore holds one day of rows, not the whole history (before 2026-11-27 it held every row of every day, which would have run out of the 512 MB within about a year). Every day file is still downloaded each night, which keeps the run stateless: a few hundred small reads a year. `pyarrow` is imported only inside the timer function, so HTTP requests do not load it. The module stays in the process until the idle instance shuts down. If memory approaches 512 MB, lower HTTP concurrency from 16 to 8 (chapter 10).
+- **Memory**: the nightly run reads one day at a time. The summary is built from running totals (`curate.tally`): each day's Parquet file is read, added to the totals and dropped, and medians come from histograms (value -> count). Raw blobs are read one at a time too. Memory therefore holds one day of rows, not the whole history (before 2026-11-27 it held every row of every day, which would have run out of the 512 MB within about a year). Every day file is still downloaded each night, which keeps the run stateless: a few hundred small reads a year. `pyarrow` is imported only inside the nightly job, so HTTP requests do not load it. The module stays in the process until the idle instance shuts down. If memory approaches 512 MB, lower HTTP concurrency from 16 to 8 (chapter 10).
 - **dashboard.json**: computed every night.
   - Total games for all time, the daily chart and the games of the last 30 days.
   - The number of distinct player names in 30 days is computed from the raw layer, where names live only 30 days, and only the number is stored. It is indicative: drawing a new name or using another device shows up as a new player.
   - All other numbers come from the current season only (the first number of the event's `version` field is the season), because the kill limits changed between seasons, so win rates and medians are not comparable. The Parquet files still contain every season.
   - Season numbers: median duration and kills, characters, kills and hits by zombie type, wheel weapons, achievements, correct puzzle answers and median solving time per level.
 - Partitioning `dt=YYYY-MM-DD` is Hive style, so the same files can later be read with DuckDB, Spark or Fabric without changes.
+
+- **Why a scheduled call and not a timer trigger** (2026-12-25): with a timer trigger in the app, the storage account got one blob read every 10 seconds around the clock (chapter 7, cost check 2026-12-25). The route needs no key. It takes no input, a second run changes nothing, and it does the work at most once per UTC day (it reads the date of the last summary) and one run at a time (a lock in memory, enough with one instance). A stranger who calls it can only start the night's run early. The request cap counts the calls like any others. The price: the schedule now depends on GitHub. Scheduled runs can start late, and GitHub turns a schedule off after 60 days without repository activity (it mails a warning first). The job catches up on missed days as long as the raw data exists, so a gap of under 30 days loses nothing.
 
 A lifecycle rule deletes the raw layer after 30 days. Curated data stays. It contains no personal data.
 
@@ -193,7 +196,7 @@ Resource names are in English with abbreviations: `rg-zombies`, `func-zombies-<h
 
 ## 6. CI/CD
 
-Three workflows, each triggered only by changes in its own folder.
+Three workflows, each triggered only by changes in its own folder. A fourth, `curate.yml`, runs on a schedule and only calls `POST /api/curate` (chapter 4): no secrets, no Azure login, no permissions.
 
 | Workflow | Pull request | Merge to main |
 |---|---|---|
@@ -238,9 +241,9 @@ On top of the budget:
 
 **Cold start** (one instance, 0 always ready, HTTP concurrency 16). Measured on 2026-11-20 after about 4.5 hours idle: the first `/api/leaderboard` took 3.1 s, the second 0.16 s, both 200. A measurement on 2026-11-19 right after publishing gave about 30 s, most likely the first start of the new code package. The game calls `warmUp()` at startup and waits up to 45 s for an answer (`web/src/systems/api.ts`), so the player sees neither.
 
-Cost when nobody plays: nothing fixed. The plan has no resource with a monthly fee or minimum charge. The price list is checked before every new resource to confirm this still holds.
+Cost when nobody plays: no resource has a monthly fee or minimum charge, and the price list is checked before every new resource to confirm this still holds. A trigger can still cost without traffic: the timer trigger did (cost check 2026-12-25 below), so a new trigger type is checked from the storage metrics a day after it is deployed.
 
-Estimated cost in normal use: under 0.10 USD per month. Functions stays within the free grant (Flex Consumption: 250,000 executions and 100,000 GB-s per month), and storage costs fractions of a cent. The worst case under continuous abuse is, thanks to the automatic stop, one daily cap worth of executions, so cents. Prices and grants are checked in the price list before use.
+Estimated cost in normal use: under 0.10 USD per month. Functions stays within the free grant (Flex Consumption: 250,000 executions and 100,000 GB-s per month), and storage operations of real play cost fractions of a cent. The worst case under continuous abuse is, thanks to the automatic stop, one daily cap worth of executions, so cents. Prices and grants are checked in the price list before use.
 
 The static front end alone does not use Azure at all.
 
@@ -265,6 +268,21 @@ Azure has no hard spending cap for a pay-as-you-go subscription. A large bill is
 | Web host | Fixed monthly price, traffic not billed separately | Provider contract |
 
 Worst realistic case after these: a troublemaker fills the daily cap, the API shuts down, and the cost is cents. The largest remaining risk is not an attacker but an own mistake, a resource created with the wrong setting. Policy, `what-if` and the budget alert stand against it.
+
+### Cost check 2026-12-25
+
+Actual cost of `rg-zombies` from Cost Management: November 0.03 EUR, December 0.07 EUR by the 25th (forecast 0.09 EUR). Functions, App Service and Log Analytics 0. No budget or anomaly alerts, and the automatic stop had not fired. The budget amounts are in the billing currency, so Azure reports `Zombies` in EUR.
+
+The whole cost was one meter: blob read operations. The storage metrics showed 360 `GetBlob` calls per hour, one every 10 seconds, every hour since 2026-11-22: about 8,800 a day while the app ran one or two functions a day and the tables saw almost no traffic. Before 2026-11-21 the daily count was 0 to 165. The polling started when the timer trigger was deployed (the day after it was added). The calls were signed in with the app's managed identity. Which blob was read is not confirmed: the storage account has no diagnostic logs, and the owner account has no data role on it. Others report the same pattern for the timer status blob under `azure-webjobs-hosts/timers`; Microsoft has not documented it.
+
+So the timer trigger had a fixed cost of about 0.09 EUR per month, regardless of players. That is inside the estimate but against the rule of no fixed costs, and it took the whole margin. The timer was replaced with a scheduled call (chapter 4).
+
+Check after a trigger change (daily `GetBlob` count, expected to fall from about 8,800 to the reads of the code itself):
+
+```
+az monitor metrics list --resource <storage account id>/blobServices/default --metric Transactions \
+  --interval P1D --aggregation Total --filter "ApiName eq 'GetBlob'"
+```
 
 ### Residual risk (2026-11-17)
 
